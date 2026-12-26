@@ -1,7 +1,6 @@
 package frc.robot;
 
 import com.pathplanner.lib.auto.AutoBuilder;
-
 import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
@@ -10,26 +9,27 @@ import edu.wpi.first.wpilibj2.command.button.RobotModeTriggers;
 import frc.robot.commands.BasicCommands;
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.Superstructure;
-import frc.robot.subsystems.collectionSubsystem.Indexer;
-import frc.robot.subsystems.collectionSubsystem.IntakeExtension;
-import frc.robot.subsystems.collectionSubsystem.IntakeRollers;
+import frc.robot.subsystems.collection.Indexer;
+import frc.robot.subsystems.collection.IntakeExtension;
+import frc.robot.subsystems.collection.IntakeRollers;
 import frc.robot.subsystems.drive.CommandSwerveDrivetrain;
 import frc.robot.subsystems.drive.vision.Vision;
-import frc.robot.subsystems.shooterSubsystem.Flywheel;
-import frc.robot.subsystems.shooterSubsystem.Hood;
-import frc.robot.subsystems.shooterSubsystem.Turret;
+import frc.robot.subsystems.shooter.Flywheel;
+import frc.robot.subsystems.shooter.Hood;
+import frc.robot.subsystems.shooter.Turret;
 import frc.robot.utils.RobotConstants;
 import frc.robot.utils.ShooterCalc;
 
+/**
+ * Wires together all subsystems, vision, PathPlanner named commands,
+ * autonomous chooser, and driver/operator Xbox controller bindings.
+ */
 public class RobotContainer {
+    // Controllers
+    private final CommandXboxController driverXbox = new CommandXboxController(0);
+    private final CommandXboxController operatorXbox = new CommandXboxController(1);
 
-    // CONTROLLERS
-
-    final CommandXboxController driverXbox = new CommandXboxController(0);
-    final CommandXboxController operatorXbox = new CommandXboxController(1);
-
-    // SUBSYSTEMS
-
+    // Subsystems
     private final Turret turret = new Turret();
     private final Hood hood = new Hood();
     private final Flywheel flywheel = new Flywheel();
@@ -38,14 +38,13 @@ public class RobotContainer {
     private final Indexer indexer = new Indexer();
     private final CommandSwerveDrivetrain drivetrain = TunerConstants.createDrivetrain();
 
-    // UTILITIES
-
-    private final ShooterCalc calc = new ShooterCalc(drivetrain);
+    // Utilities (Vision registers itself with CommandScheduler for periodic AprilTag fusion)
+    private final ShooterCalc shooterCalc = new ShooterCalc(drivetrain);
+    @SuppressWarnings("unused")
     private final Vision vision = new Vision(drivetrain);
     private final SendableChooser<Command> autoChooser;
 
-    // SUPERSTRUCTURE
-
+    // Superstructure & commands
     private final Superstructure superstructure = new Superstructure(
         extension,
         rollers,
@@ -53,70 +52,53 @@ public class RobotContainer {
         hood,
         turret,
         flywheel,
-        calc,
-        vision,
-        () -> operatorXbox.getLeftX()
+        shooterCalc
     );
-
-    private final BasicCommands bcmd = new BasicCommands(superstructure, drivetrain, driverXbox);
+    private final BasicCommands commands = new BasicCommands(
+        superstructure,
+        drivetrain,
+        driverXbox
+    );
     private final Telemetry logger = new Telemetry(RobotConstants.MAX_SPEED);
 
     public RobotContainer() {
-        bcmd.auto.registerAll();
+        commands.auto.registerAll();
         autoChooser = AutoBuilder.buildAutoChooser();
         SmartDashboard.putData("Auto Chooser", autoChooser);
         configureBindings();
     }
 
     private void configureBindings() {
+        // Driver inputs (port 0)
+        final var driverLT = driverXbox.leftTrigger().debounce(0.25);  // Intake
+        final var driverRT = driverXbox.rightTrigger().debounce(0.25); // Shoot
+        final var driverLB = driverXbox.leftBumper();                  // Outtake
+        final var driverA = driverXbox.a();                            // Stow intake
+        final var driverX = driverXbox.x();                            // X-lock swerve
 
-        // DRIVER BUTTONS
+        driverLT.and(driverRT).whileTrue(commands.teleop.snowblow);
+        driverLT.and(driverRT.negate()).whileTrue(commands.teleop.intake);
+        driverRT.and(driverLT.negate()).whileTrue(commands.teleop.shoot);
 
-        final var lt = driverXbox.leftTrigger().debounce(0.25);    // intake
-        final var rt = driverXbox.rightTrigger().debounce(0.25);   // shoot
-        final var lb = driverXbox.leftBumper();                    // outtake
-        final var a  = driverXbox.a();                             // stow intake
-        final var x  = driverXbox.x();                             // lock drive
+        driverLB.whileTrue(commands.teleop.outtake);
+        driverA.onTrue(commands.teleop.stowIntake);
+        driverX.whileTrue(commands.teleop.lockDrive);
 
-        // OPERATOR BUTTONS
+        // Operator manual shot presets & mode toggles (port 1)
+        operatorXbox.a().onTrue(commands.teleop.tower);
+        operatorXbox.b().onTrue(commands.teleop.humanPlayer);
+        operatorXbox.x().onTrue(commands.teleop.depot);
+        operatorXbox.y().onTrue(commands.teleop.toggleTurretMode);
+        operatorXbox.leftBumper().onTrue(commands.teleop.leftTrench);
+        operatorXbox.rightBumper().onTrue(commands.teleop.rightTrench);
+        operatorXbox.leftTrigger().debounce(0.25).onTrue(commands.teleop.toggleShooterMode);
 
-        final var oa = operatorXbox.a();                           // human player
-        final var ob = operatorXbox.b();                           // right trench
-        final var ox = operatorXbox.x();                           // left trench
-        final var oy = operatorXbox.y();                           // tower
-        final var olb = operatorXbox.leftBumper();                 // depot
-        final var orb = operatorXbox.rightBumper();                // toggle shooter mode
-        final var olt = operatorXbox.leftTrigger().debounce(0.25); // toggle turret mode
-
-        // TRIGGERS
-
-        lt.and(rt).whileTrue(bcmd.teleop.snowblow);
-        lt.and(rt.negate()).whileTrue(bcmd.teleop.intake);
-        rt.and(lt.negate()).whileTrue(bcmd.teleop.shoot);
-
-        // BUTTONS
-        lb.whileTrue(bcmd.teleop.outtake);
-        a.onTrue(bcmd.teleop.stowIntake);
-        x.whileTrue(bcmd.teleop.lockDrive);
-
-        // OPERATOR OVERRIDES
-
-        ob.onTrue(bcmd.teleop.humanPlayer);
-        oa.onTrue(bcmd.teleop.tower);
-        olb.onTrue(bcmd.teleop.leftTrench);
-        orb.onTrue(bcmd.teleop.rigthTrench);
-        ox.onTrue(bcmd.teleop.depot);
-        oy.onTrue(bcmd.teleop.toggleTurretMode);
-
-        // DEFAULT COMMANDS
-
-        superstructure.setDefaultCommand(bcmd.teleop.idle);
-        drivetrain.setDefaultCommand(bcmd.teleop.fieldCentricDrive);
-        RobotModeTriggers.disabled().whileTrue(bcmd.teleop.disabledIdle);
+        // Default commands & telemetry
+        superstructure.setDefaultCommand(commands.teleop.idle);
+        drivetrain.setDefaultCommand(commands.teleop.fieldCentricDrive);
+        RobotModeTriggers.disabled().whileTrue(commands.teleop.disabledIdle);
         drivetrain.registerTelemetry(logger::telemeterize);
     }
-
-    // AUTO
 
     public Command getAutonomousCommand() {
         return autoChooser.getSelected();

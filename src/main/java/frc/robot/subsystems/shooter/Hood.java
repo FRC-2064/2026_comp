@@ -1,14 +1,13 @@
-package frc.robot.subsystems.shooterSubsystem;
+package frc.robot.subsystems.shooter;
 
 import static edu.wpi.first.units.Units.Degrees;
 
 import com.ctre.phoenix6.hardware.TalonFX;
-
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
-import frc.robot.subsystems.shooterSubsystem.ShooterConstants.HoodConstants;
+import frc.robot.subsystems.shooter.ShooterConstants.HoodConstants;
 import frc.robot.utils.RobotConstants;
 import yams.mechanisms.config.PivotConfig;
 import yams.mechanisms.positional.Pivot;
@@ -18,24 +17,25 @@ import yams.motorcontrollers.SmartMotorControllerConfig.ControlMode;
 import yams.motorcontrollers.SmartMotorControllerConfig.MotorMode;
 import yams.motorcontrollers.remote.TalonFXWrapper;
 
+/**
+ * Adjustable shooter hood pivot driven by a Kraken X44 through YAMS.
+ */
 public class Hood extends SubsystemBase {
-
     private final TalonFX hoodMotor = new TalonFX(HoodConstants.MOTOR_ID);
 
-    private final SmartMotorControllerConfig motorConfig =
-        new SmartMotorControllerConfig(this)
-            .withControlMode(ControlMode.CLOSED_LOOP)
-            .withClosedLoopController(
-                HoodConstants.kP,
-                HoodConstants.kI,
-                HoodConstants.kD,
-                HoodConstants.MAX_VELOCITY,
-                HoodConstants.MAX_ACCELERATION
-            )
-            .withGearing(HoodConstants.GEARING)
-            .withIdleMode(MotorMode.BRAKE)
-            .withStatorCurrentLimit(HoodConstants.STATOR_LIMIT)
-            .withTelemetry("HoodMotor", RobotConstants.GetTelemetry());
+    private final SmartMotorControllerConfig motorConfig = new SmartMotorControllerConfig(this)
+        .withControlMode(ControlMode.CLOSED_LOOP)
+        .withClosedLoopController(
+            HoodConstants.kP,
+            HoodConstants.kI,
+            HoodConstants.kD,
+            HoodConstants.MAX_VELOCITY,
+            HoodConstants.MAX_ACCELERATION
+        )
+        .withGearing(HoodConstants.GEARING)
+        .withIdleMode(MotorMode.BRAKE)
+        .withStatorCurrentLimit(HoodConstants.STATOR_LIMIT)
+        .withTelemetry("HoodMotor", RobotConstants.getTelemetryVerbosity());
 
     private final SmartMotorController motor = new TalonFXWrapper(
         hoodMotor,
@@ -48,7 +48,7 @@ public class Hood extends SubsystemBase {
         .withHardLimit(HoodConstants.MIN_ANGLE, HoodConstants.MAX_ANGLE)
         .withSoftLimits(HoodConstants.MIN_ANGLE, HoodConstants.MAX_ANGLE)
         .withMOI(HoodConstants.MOI_LENGTH, HoodConstants.MOI_MASS)
-        .withTelemetry("Hood", RobotConstants.GetTelemetry());
+        .withTelemetry("Hood", RobotConstants.getTelemetryVerbosity());
 
     private final Pivot hood = new Pivot(hoodConfig);
 
@@ -59,21 +59,17 @@ public class Hood extends SubsystemBase {
     }
 
     public void setTargetAngle(Angle angle) {
-        var a = Degrees.of(
+        this.targetAngle = Degrees.of(
             MathUtil.clamp(
                 angle.in(Degrees),
                 HoodConstants.MIN_ANGLE.in(Degrees),
                 HoodConstants.MAX_ANGLE.in(Degrees)
             )
         );
-
-        this.targetAngle = a;
-        hood.setAngle(a);
     }
 
     public void down() {
         this.targetAngle = HoodConstants.MIN_ANGLE;
-        hood.setAngle(HoodConstants.MIN_ANGLE);
     }
 
     public Angle getTargetAngle() {

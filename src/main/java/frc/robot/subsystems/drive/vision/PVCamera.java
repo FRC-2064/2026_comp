@@ -16,8 +16,11 @@ import org.photonvision.PhotonPoseEstimator;
 import org.photonvision.targeting.PhotonPipelineResult;
 import org.photonvision.targeting.PhotonTrackedTarget;
 
+/**
+ * PhotonVision camera wrapper that runs multi-tag PnP pose estimation with
+ * distance-scaled standard deviations and ambiguity rejection.
+ */
 public class PVCamera implements VisionCamera {
-
     private final String name;
     private final PhotonCamera camera;
     private final PhotonPoseEstimator poseEstimator;
@@ -34,7 +37,6 @@ public class PVCamera implements VisionCamera {
         this.enabled = config.enabled;
         this.consumer = config.measurementConsumer;
         this.curStdDevs = VisionConstants.SINGLE_TAG_STD_DEVS;
-
         this.cameraPosition = config.robotToCamera;
 
         this.poseEstimator = new PhotonPoseEstimator(
@@ -43,15 +45,16 @@ public class PVCamera implements VisionCamera {
         );
 
         this.transformPub = NetworkTableInstance.getDefault()
-        .getStructTopic("vision/transforms/" +this.name, Transform3d.struct)
-        .publish();
-
+            .getStructTopic("vision/transforms/" + this.name, Transform3d.struct)
+            .publish();
         this.transformPub.set(this.cameraPosition);
     }
 
     @Override
     public void periodic() {
-        if (!enabled) return;
+        if (!enabled) {
+            return;
+        }
 
         for (var result : camera.getAllUnreadResults()) {
             processResult(result);
@@ -68,11 +71,8 @@ public class PVCamera implements VisionCamera {
         updateEstimationStdDevs(visionEst, result.getTargets());
 
         visionEst.ifPresent(est -> {
-            if (
-                result.hasTargets() &&
-                result.getBestTarget().getPoseAmbiguity() >
-                VisionConstants.MAX_POSE_AMBIGUITY
-            ) {
+            if (result.hasTargets()
+                && result.getBestTarget().getPoseAmbiguity() > VisionConstants.MAX_POSE_AMBIGUITY) {
                 return;
             }
 
@@ -100,12 +100,10 @@ public class PVCamera implements VisionCamera {
         }
 
         int numTags = 0;
-        double avgDist = calculateAverageDistance(
-            estimatedPose.get(), targets);
+        double avgDist = calculateAverageDistance(estimatedPose.get(), targets);
 
-
-        for (var t : targets) {
-            if (poseEstimator.getFieldTags().getTagPose(t.getFiducialId()).isPresent()) {
+        for (var target : targets) {
+            if (poseEstimator.getFieldTags().getTagPose(target.getFiducialId()).isPresent()) {
                 numTags++;
             }
         }
@@ -119,14 +117,13 @@ public class PVCamera implements VisionCamera {
             ? VisionConstants.MULTI_TAG_STD_DEVS
             : VisionConstants.SINGLE_TAG_STD_DEVS;
 
+        if (numTags == 1 && avgDist > VisionConstants.MAX_DETECTION_DISTANCE) {
+            estStdDevs = VecBuilder.fill(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
+        } else {
+            estStdDevs = estStdDevs.times(1 + ((avgDist * avgDist) / 30));
+        }
 
-            if (numTags == 1 && avgDist > VisionConstants.MAX_DETECTION_DISTANCE) {
-                estStdDevs = VecBuilder.fill(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
-            } else {
-                estStdDevs = estStdDevs.times(1 + ((avgDist * avgDist) / 30));
-            }
-
-            curStdDevs = estStdDevs;
+        curStdDevs = estStdDevs;
     }
 
     private double calculateAverageDistance(
@@ -136,20 +133,18 @@ public class PVCamera implements VisionCamera {
         double totalDist = 0;
         int validTags = 0;
 
-        for (var t : targets) {
-            var tagPose = poseEstimator
-                .getFieldTags()
-                .getTagPose(t.getFiducialId());
-            if (tagPose.isEmpty()) continue;
+        for (var target : targets) {
+            var tagPose = poseEstimator.getFieldTags().getTagPose(target.getFiducialId());
+            if (tagPose.isEmpty()) {
+                continue;
+            }
 
             validTags++;
             totalDist += tagPose
                 .get()
                 .toPose2d()
                 .getTranslation()
-                .getDistance(
-                    estimate.estimatedPose.toPose2d().getTranslation()
-                );
+                .getDistance(estimate.estimatedPose.toPose2d().getTranslation());
         }
 
         return validTags > 0 ? totalDist / validTags : 0.0;
@@ -184,7 +179,6 @@ public class PVCamera implements VisionCamera {
     }
 
     public static class PVCameraConfig {
-
         private final String name;
         private Transform3d robotToCamera;
         private boolean enabled = true;
@@ -204,18 +198,14 @@ public class PVCamera implements VisionCamera {
             return this;
         }
 
-        public PVCameraConfig withMeasurementConsumer(
-            MeasurementConsumer consumer
-        ) {
+        public PVCameraConfig withMeasurementConsumer(MeasurementConsumer consumer) {
             this.measurementConsumer = consumer;
             return this;
         }
 
         public PVCamera build() {
             if (robotToCamera == null) {
-                throw new IllegalStateException(
-                    "Robot-to-camera transform must be set"
-                );
+                throw new IllegalStateException("Robot-to-camera transform must be set");
             }
             return new PVCamera(this);
         }

@@ -7,19 +7,20 @@ import frc.robot.subsystems.drive.vision.VisionCamera.MeasurementConsumer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-
 import org.photonvision.simulation.PhotonCameraSim;
 import org.photonvision.simulation.SimCameraProperties;
 import org.photonvision.simulation.VisionSystemSim;
 
+/**
+ * Manages the robot's three PhotonVision AprilTag cameras and feeds filtered
+ * pose estimates into the swerve drivetrain's Kalman filter.
+ */
 public class Vision extends SubsystemBase {
-
-    private final List<VisionCamera> cameras;
+    private final List<VisionCamera> cameras = new ArrayList<>();
     private final CommandSwerveDrivetrain drive;
     private VisionSystemSim visionSim;
 
     public Vision(CommandSwerveDrivetrain drive) {
-        this.cameras = new ArrayList<>();
         this.drive = drive;
 
         MeasurementConsumer consumer = measurement -> {
@@ -34,7 +35,9 @@ public class Vision extends SubsystemBase {
 
         initCameras(consumer);
 
-        if (RobotBase.isSimulation()) setupSim();
+        if (RobotBase.isSimulation()) {
+            setupSim();
+        }
     }
 
     private void initCameras(MeasurementConsumer consumer) {
@@ -61,50 +64,30 @@ public class Vision extends SubsystemBase {
                 .withMeasurementConsumer(consumer)
                 .build()
         );
-
-        // cameras.add(
-        //     new LLCamera.LLCameraConfig(VisionConstants.LIMELIGHT_NAME)
-        //         .withTransform(VisionConstants.ROBOT_TO_LIMELIGHT_CAM)
-        //         .setEnabled(VisionConstants.ENABLE_LIMELIGHT_CAMERA)
-        //         .withMegaTag2(VisionConstants.USE_MGT2)
-        //         .withMeasurementConsumer(consumer)
-        //         .build()
-        // );
     }
 
     private void setupSim() {
         visionSim = new VisionSystemSim("main");
-
         visionSim.addAprilTags(VisionConstants.getAprilTagLayout());
 
         for (VisionCamera cam : cameras) {
             if (cam instanceof PVCamera pvCamera) {
                 SimCameraProperties cameraProp = new SimCameraProperties();
-
                 cameraProp.setCalibration(
                     VisionConstants.SIM_CAMERA_WIDTH,
                     VisionConstants.SIM_CAMERA_HEIGHT,
                     VisionConstants.SIM_CAMERA_FOV
                 );
-
                 cameraProp.setCalibError(
                     VisionConstants.SIM_CALIB_AVG_ERROR,
                     VisionConstants.SIM_CALIB_STD_DEV
                 );
-
                 cameraProp.setFPS(VisionConstants.SIM_FPS);
                 cameraProp.setAvgLatencyMs(VisionConstants.SIM_AVG_LATENCY_MS);
-                cameraProp.setLatencyStdDevMs(
-                    VisionConstants.SIM_LATENCY_STD_DEV_MS
-                );
+                cameraProp.setLatencyStdDevMs(VisionConstants.SIM_LATENCY_STD_DEV_MS);
 
-                PhotonCameraSim camSim = new PhotonCameraSim(
-                    pvCamera.getCamera(),
-                    cameraProp
-                );
-                camSim.enableDrawWireframe(
-                    VisionConstants.SIM_ENABLE_WIREFRAME
-                );
+                PhotonCameraSim camSim = new PhotonCameraSim(pvCamera.getCamera(), cameraProp);
+                camSim.enableDrawWireframe(VisionConstants.SIM_ENABLE_WIREFRAME);
                 visionSim.addCamera(camSim, pvCamera.getPosition());
             }
         }
@@ -129,10 +112,7 @@ public class Vision extends SubsystemBase {
     }
 
     public Optional<VisionCamera> getCamera(String name) {
-        return cameras
-            .stream()
-            .filter(cam -> cam.getName().equals(name))
-            .findFirst();
+        return cameras.stream().filter(cam -> cam.getName().equals(name)).findFirst();
     }
 
     public void setCameraEnabled(String name, boolean enabled) {

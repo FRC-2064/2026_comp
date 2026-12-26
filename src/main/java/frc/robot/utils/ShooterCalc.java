@@ -4,12 +4,12 @@ import static edu.wpi.first.units.Units.Degrees;
 import static edu.wpi.first.units.Units.Inches;
 import static edu.wpi.first.units.Units.Meters;
 import static edu.wpi.first.units.Units.RPM;
+
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Transform3d;
 import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.interpolation.InterpolatingDoubleTreeMap;
 import edu.wpi.first.math.interpolation.InterpolatingTreeMap;
 import edu.wpi.first.math.interpolation.InverseInterpolator;
 import edu.wpi.first.networktables.NetworkTableInstance;
@@ -17,50 +17,31 @@ import edu.wpi.first.networktables.StructPublisher;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.AngularVelocity;
 import frc.robot.subsystems.drive.CommandSwerveDrivetrain;
-import frc.robot.subsystems.shooterSubsystem.ShooterConstants;
-import frc.robot.subsystems.shooterSubsystem.ShooterConstants.TurretConstants;
+import frc.robot.subsystems.shooter.ShooterConstants;
+import frc.robot.subsystems.shooter.ShooterConstants.TurretConstants;
 import frc.robot.utils.FieldConstants.Hub;
 import frc.robot.utils.FieldConstants.LinesVertical;
 import frc.robot.utils.FieldConstants.Tower;
-import frc.robot.utils.Liana.LianaHelpers;
+import frc.robot.utils.liana.LianaHelpers;
 
+/**
+ * Computes turret angle, hood angle, and flywheel RPM from the robot's field pose,
+ * interpolating empirical shot distances and applying live Liana trim adjustments.
+ */
 public class ShooterCalc {
-
-    private StructPublisher<Translation2d> targetPublisher =
-        NetworkTableInstance.getDefault()
-            .getStructTopic("ShooterCalc/Target", Translation2d.struct)
-            .publish();
-
-    private StructPublisher<Translation2d> targetShot =
-        NetworkTableInstance.getDefault()
-            .getStructTopic("ShooterCalc/TargetShot", Translation2d.struct)
-            .publish();
-
-    private StructPublisher<Translation2d> turretPosPublisher =
-        NetworkTableInstance.getDefault()
-            .getStructTopic("ShooterCalc/TurretPos", Translation2d.struct)
-            .publish();
-
-    private StructPublisher<Translation2d> targetPublisher2 =
-        NetworkTableInstance.getDefault()
-            .getStructTopic("ShooterCalc/LookaheadPos", Translation2d.struct)
-            .publish();
-
-    private StructPublisher<Transform3d> transformPub = NetworkTableInstance.getDefault()
-        .getStructTopic("shootercalc/turretLoc", Transform3d.struct)
-        .publish();
-
+    private static final double LATENCY_SECONDS = 0.06;
+    private static final double ROBOT_HALF_SIZE_METERS = Inches.of(13.75).in(Meters);
 
     public record FullShooterParams(double rpm, double hood, double tof) {
         public static FullShooterParams interpolate(
-            FullShooterParams s,
-            FullShooterParams e,
+            FullShooterParams start,
+            FullShooterParams end,
             double t
         ) {
             return new FullShooterParams(
-                MathUtil.interpolate(s.rpm, e.rpm, t),
-                MathUtil.interpolate(s.hood, e.hood, t),
-                MathUtil.interpolate(s.tof, e.tof, t)
+                MathUtil.interpolate(start.rpm, end.rpm, t),
+                MathUtil.interpolate(start.hood, end.hood, t),
+                MathUtil.interpolate(start.tof, end.tof, t)
             );
         }
     }
@@ -71,44 +52,59 @@ public class ShooterCalc {
         AngularVelocity flywheelVelocity
     ) {}
 
-    private static final InterpolatingTreeMap<
-        Double,
-        FullShooterParams
-    > SHOOTER_MAP = new InterpolatingTreeMap<>(
-        InverseInterpolator.forDouble(),
-        FullShooterParams::interpolate
-    );
-    private static final InterpolatingDoubleTreeMap REVERSE_MAP =
-        new InterpolatingDoubleTreeMap();
+    private static final InterpolatingTreeMap<Double, FullShooterParams> SHOOTER_MAP =
+        new InterpolatingTreeMap<>(
+            InverseInterpolator.forDouble(),
+            FullShooterParams::interpolate
+        );
 
     static {
-        add(3.39, 5000, 8, 0);
-        add(4.37, 5250, 10, 0);
-        add(3.15, 4500, 8, 0);
+        // Empirical competition lookup table (distance in meters -> RPM, hood deg, time-of-flight s).
+        // Time-of-flight remained 0.0 during competition (lookahead loop ready once TOF is calibrated).
+        add(3.15, 4500, 8, 0.0);
+        add(3.39, 5000, 8, 0.0);
+        add(4.37, 5250, 10, 0.0);
     }
 
-    private static void add(double dist, double rpm, double hood, double tof) {
-        SHOOTER_MAP.put(dist, new FullShooterParams(rpm, hood, tof));
-        if (tof > 0) REVERSE_MAP.put(dist / tof, dist);
+    private static void add(double distMeters, double rpm, double hoodDeg, double tofSeconds) {
+        SHOOTER_MAP.put(distMeters, new FullShooterParams(rpm, hoodDeg, tofSeconds));
     }
 
     private final CommandSwerveDrivetrain drive;
-    private static final double LATENCY = 0.06;
+
+    private final StructPublisher<Translation2d> targetPublisher =
+        NetworkTableInstance.getDefault()
+            .getStructTopic("ShooterCalc/Target", Translation2d.struct)
+            .publish();
+    private final StructPublisher<Translation2d> targetShotPublisher =
+        NetworkTableInstance.getDefault()
+            .getStructTopic("ShooterCalc/TargetShot", Translation2d.struct)
+            .publish();
+    private final StructPublisher<Translation2d> turretPosPublisher =
+        NetworkTableInstance.getDefault()
+            .getStructTopic("ShooterCalc/TurretPos", Translation2d.struct)
+            .publish();
+    private final StructPublisher<Translation2d> lookaheadPosPublisher =
+        NetworkTableInstance.getDefault()
+            .getStructTopic("ShooterCalc/LookaheadPos", Translation2d.struct)
+            .publish();
+    private final StructPublisher<Transform3d> turretTransformPublisher =
+        NetworkTableInstance.getDefault()
+            .getStructTopic("shootercalc/turretLoc", Transform3d.struct)
+            .publish();
 
     public ShooterCalc(CommandSwerveDrivetrain drive) {
         this.drive = drive;
-
-        transformPub.set(ShooterConstants.ROBOT_CENTER_TO_SHOOTER);
+        turretTransformPublisher.set(ShooterConstants.ROBOT_CENTER_TO_SHOOTER);
     }
 
     public ShooterSolution getSelectedSolution() {
         var state = drive.getState();
         Pose2d pose = state.Pose;
 
-        var turretZeroInFieldFrame = pose.getRotation()
-            .plus(new Rotation2d(
-                ShooterConstants.ROBOT_CENTER_TO_SHOOTER.getRotation().getZ()
-            ));
+        var turretZeroInFieldFrame = pose.getRotation().plus(
+            new Rotation2d(ShooterConstants.ROBOT_CENTER_TO_SHOOTER.getRotation().getZ())
+        );
 
         var turretMountOffset = ShooterConstants.ROBOT_CENTER_TO_SHOOTER
             .getTranslation()
@@ -117,7 +113,7 @@ public class ShooterCalc {
 
         double omega = state.Speeds.omegaRadiansPerSecond;
         double tanVelX = -omega * ShooterConstants.ROBOT_CENTER_TO_SHOOTER.getTranslation().getY();
-        double tanVelY =  omega * ShooterConstants.ROBOT_CENTER_TO_SHOOTER.getTranslation().getX();
+        double tanVelY = omega * ShooterConstants.ROBOT_CENTER_TO_SHOOTER.getTranslation().getX();
 
         Translation2d robotRelativeTurretVel = new Translation2d(
             state.Speeds.vxMetersPerSecond + tanVelX,
@@ -132,7 +128,7 @@ public class ShooterCalc {
             ? robotRelativeTurretVel.rotateBy(pose.getRotation())
             : Translation2d.kZero;
 
-        Translation2d latencyOffset = robotVel.times(LATENCY);
+        Translation2d latencyOffset = robotVel.times(LATENCY_SECONDS);
         Translation2d turretPos = pose.getTranslation()
             .plus(turretMountOffset)
             .plus(latencyOffset);
@@ -143,8 +139,7 @@ public class ShooterCalc {
 
         for (int i = 0; i < 20; i++) {
             double tof = SHOOTER_MAP.get(lookaheadDist).tof();
-            Translation2d offset = robotVel.times(tof);
-            lookaheadPos = turretPos.plus(offset);
+            lookaheadPos = turretPos.plus(robotVel.times(tof));
             lookaheadDist = target.getDistance(lookaheadPos);
         }
 
@@ -153,9 +148,9 @@ public class ShooterCalc {
 
         FullShooterParams params = SHOOTER_MAP.get(lookaheadDist);
 
-        targetShot.set(toGoal);
+        targetShotPublisher.set(toGoal);
         turretPosPublisher.set(turretPos);
-        targetPublisher2.set(lookaheadPos);
+        lookaheadPosPublisher.set(lookaheadPos);
 
         return new ShooterSolution(
             Degrees.of(
@@ -170,28 +165,24 @@ public class ShooterCalc {
         );
     }
 
+    /**
+     * Aims at the Alliance Hub when inside the alliance zone, or passes toward the Tower face
+     * from the neutral zone.
+     */
     private Translation2d getTarget(Pose2d pose) {
         Pose2d logicalPose = AllianceFlip.apply(pose);
-        Translation2d targetLogical;
 
-        double halfSize = Inches.of(13.75).in(Meters);
         double bumperOffset =
-            halfSize * Math.abs(logicalPose.getRotation().getCos()) +
-            halfSize * Math.abs(logicalPose.getRotation().getSin());
-
+            ROBOT_HALF_SIZE_METERS * Math.abs(logicalPose.getRotation().getCos())
+                + ROBOT_HALF_SIZE_METERS * Math.abs(logicalPose.getRotation().getSin());
         double minX = logicalPose.getX() - bumperOffset;
 
-        if (minX < LinesVertical.allianceZone) {
-            targetLogical = Hub.innerCenterPoint.toTranslation2d();
-        } else {
+        Translation2d targetLogical = minX < LinesVertical.allianceZone
+            ? Hub.innerCenterPoint.toTranslation2d()
+            : new Translation2d(Tower.frontFaceX, logicalPose.getY());
 
-            double tarX = Tower.frontFaceX;
-            double tarY = logicalPose.getY();
-            targetLogical = new Translation2d(tarX, tarY);
-        }
-        var ret = AllianceFlip.apply(targetLogical);
-        targetPublisher.set(ret);
-        return ret;
+        Translation2d fieldTarget = AllianceFlip.apply(targetLogical);
+        targetPublisher.set(fieldTarget);
+        return fieldTarget;
     }
-
 }

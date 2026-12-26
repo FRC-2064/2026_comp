@@ -9,10 +9,12 @@ import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import frc.robot.utils.HubShiftUtil;
 
+/**
+ * Main robot lifecycle class for Bandit (FRC 2026 — REBUILT).
+ */
 public class Robot extends TimedRobot {
-    private Command auto;
-
     private final RobotContainer robotContainer;
+    private Command autonomousCommand;
 
     public Robot() {
         robotContainer = new RobotContainer();
@@ -25,54 +27,23 @@ public class Robot extends TimedRobot {
     }
 
     @Override
-    public void disabledInit() {}
-
-    @Override
-    public void disabledPeriodic() {}
-
-    @Override
-    public void disabledExit() {}
-
-    @Override
     public void autonomousInit() {
-        auto = robotContainer.getAutonomousCommand();
-
-        if (auto != null) {
-            CommandScheduler.getInstance().schedule(auto);
+        autonomousCommand = robotContainer.getAutonomousCommand();
+        if (autonomousCommand != null) {
+            CommandScheduler.getInstance().schedule(autonomousCommand);
         }
     }
 
     @Override
-    public void autonomousPeriodic() {}
-
-    @Override
-    public void autonomousExit() {}
-
-    @Override
     public void teleopInit() {
-        if (auto != null) {
-            CommandScheduler.getInstance().cancel(auto);
+        if (autonomousCommand != null) {
+            CommandScheduler.getInstance().cancel(autonomousCommand);
         }
         HubShiftUtil.initialize();
     }
 
     @Override
-    public void teleopPeriodic() {}
-
-    @Override
-    public void teleopExit() {}
-
-    @Override
     public void testInit() {
         CommandScheduler.getInstance().cancelAll();
     }
-
-    @Override
-    public void testPeriodic() {}
-
-    @Override
-    public void testExit() {}
-
-    @Override
-    public void simulationPeriodic() {}
 }
